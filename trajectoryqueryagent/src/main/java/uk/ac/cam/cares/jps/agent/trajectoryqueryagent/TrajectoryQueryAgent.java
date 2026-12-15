@@ -29,6 +29,9 @@ import java.sql.Statement;
 import java.util.Iterator;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.io.IOUtils;
 
@@ -42,13 +45,13 @@ import com.auth0.jwt.interfaces.DecodedJWT;
 import com.auth0.jwt.interfaces.JWTVerifier;
 import java.security.interfaces.RSAPublicKey;
 
-@WebServlet(urlPatterns = { TrajectoryQueryAgent.CREATE_LAYER_ROUTE, TrajectoryQueryAgent.GET_DATES_ROUTE })
+@WebServlet(urlPatterns = TrajectoryQueryAgent.GET_DATES_ROUTE, loadOnStartup = 1)
 public class TrajectoryQueryAgent extends HttpServlet {
+    private final ScheduledExecutorService layerSetup = Executors.newSingleThreadScheduledExecutor();
     private RemoteRDBStoreClient remoteRDBStoreClient;
     private final Set<String> activeDateRequests = ConcurrentHashMap.newKeySet();
     private static final String TIMEZONE = "timezone";
     private static final Logger LOGGER = LogManager.getLogger(TrajectoryQueryAgent.class);
-    public static final String CREATE_LAYER_ROUTE = "/createLayer";
     public static final String GET_DATES_ROUTE = "/getDatesWithData";
 
     @Override
@@ -62,6 +65,28 @@ public class TrajectoryQueryAgent extends HttpServlet {
         } catch (SQLException | IOException e) {
             throw new JPSRuntimeException(e);
         }
+        // Date requests also depend on get_device_ids.
+        createPostgresFunctions();
+        startLayerSetup(30, TimeUnit.SECONDS);
+    }
+
+    void startLayerSetup(long delay, TimeUnit unit) {
+        layerSetup.scheduleWithFixedDelay(() -> {
+            try {
+                createGeoserver();
+            } catch (RuntimeException e) {
+                LOGGER.warn("Layer setup failed. Retrying in {} {}", delay, unit, e);
+                return;
+            }
+            LOGGER.info("Trajectory layer setup completed");
+            layerSetup.shutdown();
+        }, 0, delay, unit);
+    }
+
+    @Override
+    public void destroy() {
+        layerSetup.shutdownNow();
+        super.destroy();
     }
 
     @Override
@@ -69,12 +94,6 @@ public class TrajectoryQueryAgent extends HttpServlet {
             throws ServletException, IOException {
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType("application/json");
-
-        if (request.getServletPath().contentEquals(CREATE_LAYER_ROUTE)) {
-            response.setHeader("Allow", "POST");
-            writeError(response, HttpServletResponse.SC_METHOD_NOT_ALLOWED, "Use POST for this route");
-            return;
-        }
 
         try {
             if (request.getServletPath().contentEquals(GET_DATES_ROUTE)) {
@@ -110,25 +129,6 @@ public class TrajectoryQueryAgent extends HttpServlet {
         }
     }
 
-    @Override
-    protected void doPost(HttpServletRequest request, HttpServletResponse response)
-            throws ServletException, IOException {
-        if (!request.getServletPath().contentEquals(CREATE_LAYER_ROUTE)) {
-            super.doPost(request, response);
-            return;
-        }
-
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setContentType("application/json");
-        try {
-            JSONObject result = createLayer();
-            writeJson(response, HttpServletResponse.SC_OK, result);
-        } catch (RuntimeException e) {
-            LOGGER.error("Failed to process POST request", e);
-            writeError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Internal server error");
-        }
-    }
-
     private void writeError(HttpServletResponse response, int status, String message) throws IOException {
         JSONObject body = new JSONObject();
         body.put("message", message);
@@ -140,22 +140,6 @@ public class TrajectoryQueryAgent extends HttpServlet {
         response.getWriter().write(body.toString());
     }
 
-    /**
-     * 1) Receive userID
-     * 2) SPARQL query for pointIRI based on userID
-     * 3) Create geoserver layer
-     * 4) Return pointIRI to application as response
-     *
-     * @return
-     */
-    public JSONObject createLayer() {
-        createGeoserver();
-
-        JSONObject response = new JSONObject();
-        response.put("message", "Layer created");
-
-        return response;
-    }
 
     public JSONObject getDatesWithData(String timezone, String userId) {
         try (Connection connection = remoteRDBStoreClient.getConnection();
@@ -218,8 +202,7 @@ public class TrajectoryQueryAgent extends HttpServlet {
         try (InputStream is = new ClassPathResource("functions.sql").getInputStream()) {
             sql = IOUtils.toString(is, StandardCharsets.UTF_8);
         } catch (IOException e) {
-            LOGGER.error("Failed to read functions.sql");
-            LOGGER.error(e.getMessage());
+            throw new JPSRuntimeException(e);
         }
 
         if (sql != null) {
@@ -232,16 +215,14 @@ public class TrajectoryQueryAgent extends HttpServlet {
         }
     }
 
-    private void createGeoserver() {
-        createPostgresFunctions();
+    void createGeoserver() {
         checkTrajectoryTables();
 
         String lineLayerDeviceId = null;
         try (InputStream is = new ClassPathResource("line_layer_device_id.sql").getInputStream()) {
             lineLayerDeviceId = IOUtils.toString(is, StandardCharsets.UTF_8);
         } catch (IOException e) {
-            LOGGER.error("Failed to read line_layer_device_id.sql");
-            LOGGER.error(e.getMessage());
+            throw new JPSRuntimeException(e);
         }
 
         String workspaceName = "twa";
@@ -269,8 +250,7 @@ public class TrajectoryQueryAgent extends HttpServlet {
         try (InputStream is = new ClassPathResource("line_layer_user_id.sql").getInputStream()) {
             lineLayerUserId = IOUtils.toString(is, StandardCharsets.UTF_8);
         } catch (IOException e) {
-            LOGGER.error("Failed to read line_layer_user_id.sql");
-            LOGGER.error(e.getMessage());
+            throw new JPSRuntimeException(e);
         }
 
         if (lineLayerUserId != null) {
@@ -294,8 +274,7 @@ public class TrajectoryQueryAgent extends HttpServlet {
         try (InputStream is = new ClassPathResource("buffered_line_layer_device_id.sql").getInputStream()) {
             bufferedLineDeviceId = IOUtils.toString(is, StandardCharsets.UTF_8);
         } catch (IOException e) {
-            LOGGER.error("Failed to read buffered_line_layer_device_id.sql");
-            LOGGER.error(e.getMessage());
+            throw new JPSRuntimeException(e);
         }
 
         if (bufferedLineDeviceId != null) {
@@ -319,8 +298,7 @@ public class TrajectoryQueryAgent extends HttpServlet {
         try (InputStream is = new ClassPathResource("line_layer_user_id_by_activity.sql").getInputStream()) {
             lineLayerUserIdByActivity = IOUtils.toString(is, StandardCharsets.UTF_8);
         } catch (IOException e) {
-            LOGGER.error("failed to read line_layer_user_id_by_activity.sql");
-            LOGGER.error(e.getMessage());
+            throw new JPSRuntimeException(e);
         }
 
         if (lineLayerUserIdByActivity != null) {
@@ -345,8 +323,10 @@ public class TrajectoryQueryAgent extends HttpServlet {
     private void checkTrajectoryTables() {
         try (Connection connection = remoteRDBStoreClient.getConnection()) {
             executeSql(connection, "SELECT device_id, time, trip, activity_type FROM public.timeline_trajectory_points LIMIT 0");
+            executeSql(connection, "SELECT device_id FROM public.devices LIMIT 0");
+            executeSql(connection, "SELECT phone_id, user_id FROM timeline.\"smartPhone\" LIMIT 0");
         } catch (SQLException e) {
-            throw new JPSRuntimeException("Shared trajectory schema is missing; run the migration before creating layers", e);
+            throw new JPSRuntimeException("Cannot access trajectory or device tables", e);
         }
     }
 
