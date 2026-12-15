@@ -1,9 +1,6 @@
-﻿# TrajectoryQueryAgent
+# TrajectoryQueryAgent
 
-TrajectoryQueryAgent is an agent that handles trajectory related tasks. It currently supports the following functions through the endpoints:
-
-- `/createLayer`: create geoserver layer and postgis functions for the geoserver query (POST)
-- `/getDatesWithData`: get dates that have trajectory data
+TrajectoryQueryAgent creates GeoServer layers at startup and serves available trajectory dates through `GET /getDatesWithData`.
 
 ## Requirements
 
@@ -47,15 +44,9 @@ To debug the agent, replace [`trajectoryqueryagent-debug.json`](stack-manager-co
 Spin up with `./stack.sh start <STACK NAME>` in the [stack-manager]'s main folder.
 The debugger port will be available at 5005.
 
-## Routes
+## GeoServer layers at startup
 
-### 1. /createLayer
-
-Send a POST. No authentication or input parameters are required for this route.
-
-```bash
-curl -X POST "http://localhost:3838/trajectoryqueryagent/createLayer"
-```
+PostGIS must be ready at startup for date cache and SQL function initialization. The agent then attempts layer setup in the background. If the trajectory view, device tables or GeoServer are unavailable, it logs the failure and retries 30 seconds later. Retries stop on success or servlet shutdown. Existing layers are skipped.
 
 Currently, four layers are created in the twa workspace. Unix timestamp in milliseconds is used for the layers.
 
@@ -94,7 +85,7 @@ To be used in conjunction with trajectoryDeviceId, adds a 100 m buffer to the or
 Attributes: iri  
 View parameters: device_id, lowerbound (optional), upperbound (optional)
 
-### 2. /getDatesWithData
+## GET /getDatesWithData
 
 This route is primarily used by the timeline app, this route requires two additional environment variables and an additional header with the JSON web token.
 
