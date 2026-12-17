@@ -264,6 +264,7 @@ public class TrajectoryQueryAgent extends HttpServlet {
         String dbName = "postgres";
 
         GeoServerClient geoServerClient = GeoServerClient.getInstance();
+        GeoServerViews views = new GeoServerViews(geoServerClient.readEndpointConfig(), workspaceName, dbName);
 
         if (lineLayerDeviceId != null) {
             geoServerClient.createWorkspace(workspaceName);
@@ -276,8 +277,9 @@ public class TrajectoryQueryAgent extends HttpServlet {
             virtualTable.addVirtualTableGeometry("geom", "Geometry", "4326"); // geom needs to match the sql query
             geoServerVectorSettings.setVirtualTable(virtualTable);
             geoServerClient.createPostGISDataStore(workspaceName, "trajectory", dbName, schema);
-            geoServerClient.createPostGISLayer(workspaceName, dbName, schema, "trajectoryDeviceId",
-                    geoServerVectorSettings);
+            views.refresh("trajectoryDeviceId", virtualTable, () ->
+                    geoServerClient.createPostGISLayer(workspaceName, dbName, schema, "trajectoryDeviceId",
+                            geoServerVectorSettings));
         }
 
         String lineLayerUserId = null;
@@ -300,8 +302,9 @@ public class TrajectoryQueryAgent extends HttpServlet {
             virtualTable.addVirtualTableParameter("lowerbound", "0", "^(0|[1-9][0-9]*)$");
             geoServerVectorSettings.setVirtualTable(virtualTable);
             geoServerClient.createPostGISDataStore(workspaceName, "trajectory", dbName, schema);
-            geoServerClient.createPostGISLayer(workspaceName, dbName, schema, "trajectoryUserId",
-                    geoServerVectorSettings);
+            views.refresh("trajectoryUserId", virtualTable, () ->
+                    geoServerClient.createPostGISLayer(workspaceName, dbName, schema, "trajectoryUserId",
+                            geoServerVectorSettings));
         }
 
         String bufferedLineDeviceId = null;
@@ -324,8 +327,9 @@ public class TrajectoryQueryAgent extends HttpServlet {
             virtualTable.addVirtualTableParameter("lowerbound", "0", "^(0|[1-9][0-9]*)$");
             geoServerVectorSettings.setVirtualTable(virtualTable);
             geoServerClient.createPostGISDataStore(workspaceName, "trajectory", dbName, schema);
-            geoServerClient.createPostGISLayer(workspaceName, dbName, schema, "bufferedLineDeviceId",
-                    geoServerVectorSettings);
+            views.refresh("bufferedLineDeviceId", virtualTable, () ->
+                    geoServerClient.createPostGISLayer(workspaceName, dbName, schema, "bufferedLineDeviceId",
+                            geoServerVectorSettings));
         }
 
         String lineLayerUserIdByActivity = null;
@@ -348,8 +352,9 @@ public class TrajectoryQueryAgent extends HttpServlet {
             virtualTable.addVirtualTableParameter("lowerbound", "0", "^(0|[1-9][0-9]*)$");
             geoServerVectorSettings.setVirtualTable(virtualTable);
             geoServerClient.createPostGISDataStore(workspaceName, "trajectory", dbName, schema);
-            geoServerClient.createPostGISLayer(workspaceName, dbName, schema, "trajectoryUserIdByActivity",
-                    geoServerVectorSettings);
+            views.refresh("trajectoryUserIdByActivity", virtualTable, () ->
+                    geoServerClient.createPostGISLayer(workspaceName, dbName, schema, "trajectoryUserIdByActivity",
+                            geoServerVectorSettings));
         }
 
     }

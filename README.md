@@ -46,7 +46,7 @@ The debugger port will be available at 5005.
 
 ## GeoServer layers at startup
 
-PostGIS must be ready at startup for date cache and SQL function initialization. The agent then attempts layer setup in the background. If the trajectory view, device tables or GeoServer are unavailable, it logs the failure and retries 30 seconds later. Retries stop on success or servlet shutdown. Existing layers are skipped.
+PostGIS must be ready at startup for date cache and SQL function initialization. On each startup the agent creates missing layers and updates existing SQL views in place in the `twa` workspace's `postgres` datastore. The packaged SQL, parameters and geometry definitions replace manual edits to those views. Layer styles remain unchanged. If setup fails, the agent logs the failure and retries after 30 seconds until setup succeeds or the servlet shuts down.
 
 Currently, four layers are created in the twa workspace. Unix timestamp in milliseconds is used for the layers.
 
