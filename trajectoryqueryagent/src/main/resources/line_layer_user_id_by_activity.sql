@@ -6,8 +6,6 @@ WITH trip_data AS (
     ))
       AND ('%lowerbound%' = '0' OR p.time > '%lowerbound%'::BIGINT)
       AND ('%upperbound%' = '0' OR p.time < '%upperbound%'::BIGINT)
-      AND EXISTS (SELECT 1 FROM public.devices d
-                  WHERE d.device_id = p.device_id AND d.sensor_class = 'Activity')
 ),
 
 trip_changes AS (
@@ -55,14 +53,14 @@ activity_durations AS (
         user_id,
         device_id,
         trip_segment,
-        COALESCE(activity_type, 'unknown') AS activity_type,
+        COALESCE(NULLIF(TRIM(activity_type), ''), 'unknown') AS activity_type,
         SUM(activity_duration) AS activity_duration
     FROM timed_activity_data
     GROUP BY
         user_id,
         device_id,
         trip_segment,
-        COALESCE(activity_type, 'unknown')
+        COALESCE(NULLIF(TRIM(activity_type), ''), 'unknown')
 ),
 
 activity_totals AS (
@@ -90,7 +88,7 @@ activity_proportions AS (
         ) AS activity_proportions
     FROM activity_durations durations
     JOIN activity_totals totals
-      ON totals.user_id = durations.user_id
+      ON totals.user_id IS NOT DISTINCT FROM durations.user_id
      AND totals.device_id = durations.device_id
      AND totals.trip_segment = durations.trip_segment
     GROUP BY
@@ -114,19 +112,20 @@ grouped_trips AS (
 )
 
 SELECT
-    ROW_NUMBER() OVER (ORDER BY trips.start_time) AS id,
+    ROW_NUMBER() OVER (ORDER BY trips.start_time, trips.device_id, trips.trip_segment) AS id,
     trips.start_time,
     trips.end_time,
     trips.user_id,
-    proportions.activity_proportions,
+    COALESCE(NULLIF(jsonb_strip_nulls(proportions.activity_proportions), '{}'::jsonb),
+             '{"unknown": 1}'::jsonb) AS activity_proportions,
     trips.session_id,
     trips.trip,
     trips.geom,
     ST_Length(ST_Transform(trips.geom, 3857))::INTEGER AS distance_traveled,
     CONCAT('https://w3id.org/MON/person.owl#person_', trips.user_id) AS iri
 FROM grouped_trips trips
-JOIN activity_proportions proportions
-  ON proportions.user_id = trips.user_id
+LEFT JOIN activity_proportions proportions
+  ON proportions.user_id IS NOT DISTINCT FROM trips.user_id
  AND proportions.device_id = trips.device_id
  AND proportions.trip_segment = trips.trip_segment
-ORDER BY trips.start_time
+ORDER BY trips.start_time, trips.device_id, trips.trip_segment
