@@ -45,8 +45,10 @@ import com.auth0.jwt.interfaces.DecodedJWT;
 import com.auth0.jwt.interfaces.JWTVerifier;
 import java.security.interfaces.RSAPublicKey;
 
-@WebServlet(urlPatterns = TrajectoryQueryAgent.GET_DATES_ROUTE, loadOnStartup = 1)
+@WebServlet(urlPatterns = { TrajectoryQueryAgent.GET_DATES_ROUTE, TrajectoryQueryAgent.CREATE_LAYER_ROUTE }, loadOnStartup = 1)
 public class TrajectoryQueryAgent extends HttpServlet {
+    public static final String CREATE_LAYER_ROUTE = "/createLayer";
+    private boolean layersReady;
     private final ScheduledExecutorService layerSetup = Executors.newSingleThreadScheduledExecutor();
     private RemoteRDBStoreClient remoteRDBStoreClient;
     private final Set<String> activeDateRequests = ConcurrentHashMap.newKeySet();
@@ -73,14 +75,21 @@ public class TrajectoryQueryAgent extends HttpServlet {
     void startLayerSetup(long delay, TimeUnit unit) {
         layerSetup.scheduleWithFixedDelay(() -> {
             try {
-                createGeoserver();
+                ensureLayers();
             } catch (RuntimeException e) {
                 LOGGER.warn("Layer setup failed. Retrying in {} {}", delay, unit, e);
-                return;
             }
-            LOGGER.info("Trajectory layer setup completed");
-            layerSetup.shutdown();
         }, 0, delay, unit);
+    }
+
+    private synchronized void ensureLayers() {
+        if (layersReady) {
+            return;
+        }
+        createGeoserver();
+        layersReady = true;
+        layerSetup.shutdown();
+        LOGGER.info("Trajectory layer setup completed");
     }
 
     @Override
@@ -94,6 +103,12 @@ public class TrajectoryQueryAgent extends HttpServlet {
             throws ServletException, IOException {
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType("application/json");
+
+        if (CREATE_LAYER_ROUTE.equals(request.getServletPath())) {
+            response.setHeader("Allow", "POST");
+            writeError(response, HttpServletResponse.SC_METHOD_NOT_ALLOWED, "Use POST for this route");
+            return;
+        }
 
         try {
             if (request.getServletPath().contentEquals(GET_DATES_ROUTE)) {
@@ -125,6 +140,25 @@ public class TrajectoryQueryAgent extends HttpServlet {
             writeError(response, HttpServletResponse.SC_UNAUTHORIZED, e.getMessage());
         } catch (RuntimeException e) {
             LOGGER.error("Failed to process request", e);
+            writeError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Internal server error");
+        }
+    }
+
+    // Temporary compatibility for app versions that still request layer creation.
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        if (!CREATE_LAYER_ROUTE.equals(request.getServletPath())) {
+            super.doPost(request, response);
+            return;
+        }
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentType("application/json");
+        try {
+            ensureLayers();
+            writeJson(response, HttpServletResponse.SC_OK, new JSONObject().put("message", "Layer created"));
+        } catch (RuntimeException e) {
+            LOGGER.error("Layer setup failed", e);
             writeError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Internal server error");
         }
     }
